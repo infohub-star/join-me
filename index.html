@@ -1,0 +1,428 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Join Me - travel plans on a map</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+      integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="">
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
+        integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
+<style>
+* { box-sizing: border-box; }
+body { margin: 0; font: 15px/1.4 system-ui, sans-serif; color: #1c1c1e; height: 100vh;
+       display: grid; grid-template-rows: auto 1fr; }
+header { display: flex; justify-content: space-between; align-items: center; gap: 12px;
+         padding: 8px 14px; border-bottom: 1px solid #ddd; flex-wrap: wrap; }
+h1 { font-size: 18px; margin: 0; }
+h2 { font-size: 16px; margin: 0 0 6px; }
+main { display: grid; grid-template-columns: 380px 1fr; min-height: 0; }
+aside { overflow-y: auto; padding: 12px; border-right: 1px solid #ddd; }
+#map { min-height: 300px; }
+label { display: block; margin: 8px 0; font-size: 13px; color: #444; }
+input, select, textarea, button { font: inherit; }
+input, select, textarea { width: 100%; padding: 7px 8px; border: 1px solid #bbb; border-radius: 6px; }
+button { padding: 7px 12px; border: 1px solid #bbb; border-radius: 6px; background: #fff; cursor: pointer; }
+button.primary { background: #0a6cff; border-color: #0a6cff; color: #fff; }
+button:disabled { opacity: .5; cursor: not-allowed; }
+.row { display: flex; gap: 8px; align-items: center; margin-top: 8px; }
+.hint { font-size: 12px; color: #666; margin: 4px 0; }
+fieldset { border: 1px solid #ddd; border-radius: 6px; margin: 8px 0; }
+#p-tags label { display: inline-flex; gap: 4px; align-items: center; margin: 2px 8px 2px 0; }
+#p-tags input { width: auto; }
+.results, .plans { list-style: none; padding: 0; margin: 8px 0; }
+.results li button { width: 100%; text-align: left; margin-bottom: 4px; font-size: 13px; }
+.plans li > button { width: 100%; text-align: left; margin-bottom: 8px; padding: 10px; }
+.plans strong { display: block; }
+.meta { font-size: 12px; color: #666; }
+.chip { display: inline-block; font-size: 11px; background: #eef3ff; color: #1b4fb3;
+        border-radius: 10px; padding: 1px 8px; margin: 4px 4px 0 0; }
+.popup h3 { margin: 0 0 4px; font-size: 15px; }
+.popup .actions { display: flex; gap: 6px; margin-top: 8px; }
+.popup a.btn { padding: 6px 10px; background: #25a244; color: #fff; border-radius: 6px; text-decoration: none; }
+#auth form { display: flex; gap: 6px; }
+#auth input { width: 210px; }
+#toast { position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%); background: #222;
+         color: #fff; padding: 9px 14px; border-radius: 8px; opacity: 0; pointer-events: none;
+         transition: opacity .2s; max-width: 90vw; }
+#toast.show { opacity: 1; }
+@media (max-width: 760px) {
+  body { height: auto; }
+  main { grid-template-columns: 1fr; grid-template-rows: 45vh auto; }
+  #map { order: -1; }
+  aside { border-right: 0; }
+}
+</style>
+</head>
+<body>
+<header>
+  <h1>Join Me</h1>
+  <div id="auth"></div>
+</header>
+<main>
+  <aside>
+    <section id="filters" aria-label="Filters">
+      <label>When
+        <select id="f-when">
+          <option value="all">Anytime</option>
+          <option value="today">Today</option>
+          <option value="tomorrow">Tomorrow</option>
+          <option value="week">Next 7 days</option>
+        </select>
+      </label>
+      <label>Interest
+        <select id="f-tag"><option value="">Any</option></select>
+      </label>
+      <label>Search
+        <input id="f-q" type="search" maxlength="60" placeholder="title or place">
+      </label>
+      <div class="row">
+        <button id="btn-locate" type="button">Near me</button>
+        <button id="btn-new" type="button" class="primary">Post a plan</button>
+      </div>
+    </section>
+
+    <form id="plan-form" hidden novalidate>
+      <h2>New plan</h2>
+      <p class="hint">Find a place below or click the map to set the meeting point. Use a public place.</p>
+      <div class="row">
+        <input id="p-search" type="search" maxlength="80" placeholder="Search a place">
+        <button id="p-search-btn" type="button">Find</button>
+      </div>
+      <ul id="p-results" class="results"></ul>
+      <p id="p-coords" class="hint">No location selected.</p>
+
+      <label>Place name <input id="p-place" required maxlength="120"></label>
+      <label>Title <input id="p-title" required minlength="3" maxlength="80" placeholder="Sunrise at the viewpoint"></label>
+      <label>Details <textarea id="p-desc" maxlength="500" rows="3"></textarea></label>
+      <label>Start <input id="p-start" type="datetime-local" required></label>
+      <fieldset><legend>Interests (max 5)</legend><div id="p-tags"></div></fieldset>
+      <label>Your first name <input id="p-host" required maxlength="40"></label>
+      <label>WhatsApp (country code, digits only)
+        <input id="p-wa" inputmode="numeric" placeholder="919876543210" required></label>
+      <div class="row">
+        <button type="submit" class="primary">Publish</button>
+        <button type="button" id="p-cancel">Cancel</button>
+      </div>
+    </form>
+
+    <ul id="plan-list" class="plans" aria-label="Upcoming plans"></ul>
+  </aside>
+  <div id="map" role="application" aria-label="Map of plans"></div>
+</main>
+<div id="toast" role="status" aria-live="polite"></div>
+
+<script type="module">
+import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
+
+const SUPABASE_URL = 'https://stndtejmamtltnibxwop.supabase.co';
+const SUPABASE_ANON_KEY = 'sb_publishable_QNhZ_IDMEQ8Kl2IPpwpeMA_hk2v4oQR';
+
+const sb = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+const TAGS = ['hiking', 'food', 'photography', 'culture', 'nightlife',
+              'adventure', 'cafes', 'beaches', 'shopping', 'wellness'];
+const MAX_TAGS = 5;
+const WA_RE = /^[1-9][0-9]{7,14}$/;
+const DAY = 864e5;
+
+const $ = (s) => document.querySelector(s);
+const state = { session: null, plans: [], markers: new Map(), draft: null, posting: false };
+
+function el(tag, props = {}, ...kids) {
+  const n = document.createElement(tag);
+  for (const [k, v] of Object.entries(props)) {
+    if (k === 'class') n.className = v;
+    else if (k === 'text') n.textContent = v;
+    else if (k.startsWith('on')) n.addEventListener(k.slice(2), v);
+    else n.setAttribute(k, v);
+  }
+  n.append(...kids);
+  return n;
+}
+const fmt = new Intl.DateTimeFormat(undefined,
+  { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
+const fmtDate = (iso) => fmt.format(new Date(iso));
+
+let toastTimer;
+function toast(msg) {
+  const t = $('#toast');
+  t.textContent = msg;
+  t.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => t.classList.remove('show'), 4000);
+}
+const friendlyError = (e) => e?.message || 'Something went wrong. Try again.';
+
+const map = L.map('map').setView([20.5937, 78.9629], 5);
+L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+  maxZoom: 19,
+  attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
+}).addTo(map);
+const layer = L.layerGroup().addTo(map);
+
+map.on('click', (e) => {
+  if (!$('#plan-form').hidden) setDraft(e.latlng.lat, e.latlng.lng);
+});
+
+function setDraft(lat, lng) {
+  state.draft = { lat, lng };
+  $('#p-coords').textContent = `Selected: ${lat.toFixed(5)}, ${lng.toFixed(5)}`;
+  if (state.draftMarker) state.draftMarker.setLatLng([lat, lng]);
+  else state.draftMarker = L.marker([lat, lng], { opacity: 0.8 }).addTo(map);
+}
+function clearDraft() {
+  state.draft = null;
+  if (state.draftMarker) { map.removeLayer(state.draftMarker); state.draftMarker = null; }
+  $('#p-coords').textContent = 'No location selected.';
+}
+
+function renderAuth() {
+  const box = $('#auth');
+  box.replaceChildren();
+  if (state.session) {
+    box.append(
+      el('span', { class: 'meta', text: state.session.user.email + ' ' }),
+      el('button', { type: 'button', text: 'Sign out', onclick: () => sb.auth.signOut() }),
+    );
+  } else {
+    const input = el('input', { type: 'email', required: '', placeholder: 'you@email.com',
+                                autocomplete: 'email', 'aria-label': 'Email' });
+    const form = el('form', {}, input, el('button', { type: 'submit', text: 'Email me a link' }));
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const { error } = await sb.auth.signInWithOtp({
+        email: input.value.trim(),
+        options: { emailRedirectTo: location.origin + location.pathname },
+      });
+      toast(error ? friendlyError(error) : 'Check your email for the sign-in link.');
+    });
+    box.append(form);
+  }
+  $('#btn-new').disabled = !state.session;
+  $('#btn-new').title = state.session ? '' : 'Sign in to post a plan';
+}
+
+sb.auth.onAuthStateChange((_event, session) => {
+  setTimeout(() => {
+    state.session = session;
+    renderAuth();
+    if (!session) closeForm();
+    loadPlans();
+  }, 0);
+});
+
+async function loadPlans() {
+  const since = new Date(Date.now() - 3 * 3600e3).toISOString();
+  const { data, error } = await sb.from('plans')
+    .select('id,user_id,host_name,title,description,place_name,lat,lng,starts_at,tags,plan_contacts(whatsapp)')
+    .gte('starts_at', since).order('starts_at').limit(500);
+  if (error) { toast(friendlyError(error)); return; }
+  state.plans = data.map((p) => {
+    const c = Array.isArray(p.plan_contacts) ? p.plan_contacts[0] : p.plan_contacts;
+    return { ...p, whatsapp: c?.whatsapp ?? null };
+  });
+  render();
+}
+
+function filtered() {
+  const when = $('#f-when').value;
+  const tag = $('#f-tag').value;
+  const q = $('#f-q').value.trim().toLowerCase();
+  const now = new Date();
+  const sod = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const ranges = {
+    all: [-Infinity, Infinity],
+    today: [sod, sod + DAY],
+    tomorrow: [sod + DAY, sod + 2 * DAY],
+    week: [sod, sod + 7 * DAY],
+  };
+  const [from, to] = ranges[when];
+  return state.plans.filter((p) => {
+    const t = new Date(p.starts_at).getTime();
+    return t >= from && t < to
+      && (!tag || p.tags.includes(tag))
+      && (!q || `${p.title} ${p.place_name}`.toLowerCase().includes(q));
+  });
+}
+
+function popupFor(p) {
+  const mine = state.session?.user.id === p.user_id;
+  const box = el('div', { class: 'popup' },
+    el('h3', { text: p.title }),
+    el('div', { class: 'meta', text: `${fmtDate(p.starts_at)} · ${p.place_name}` }),
+    el('div', { class: 'meta', text: `Hosted by ${p.host_name}` }),
+  );
+  if (p.description) box.append(el('p', { text: p.description }));
+  const actions = el('div', { class: 'actions' });
+  if (mine) {
+    actions.append(el('button', { type: 'button', text: 'Delete', onclick: () => deletePlan(p) }));
+  } else if (p.whatsapp) {
+    const msg = `Hi ${p.host_name}, I saw your plan "${p.title}" on Join Me. Can I join?`;
+    actions.append(
+      el('a', { class: 'btn', target: '_blank', rel: 'noopener noreferrer',
+                href: `https://wa.me/${p.whatsapp}?text=${encodeURIComponent(msg)}`, text: 'Join on WhatsApp' }),
+      el('button', { type: 'button', text: 'Report', onclick: () => reportPlan(p) }),
+    );
+  } else {
+    actions.append(el('span', { class: 'meta', text: 'Sign in to join this plan.' }));
+  }
+  box.append(actions);
+  return box;
+}
+
+function render() {
+  layer.clearLayers();
+  state.markers.clear();
+  const list = $('#plan-list');
+  list.replaceChildren();
+  const plans = filtered();
+  if (!plans.length) list.append(el('li', { class: 'hint', text: 'No plans match. Be the first to post one.' }));
+
+  for (const p of plans) {
+    const marker = L.marker([p.lat, p.lng]).bindPopup(() => popupFor(p)).addTo(layer);
+    state.markers.set(p.id, marker);
+
+    const chips = p.tags.map((t) => el('span', { class: 'chip', text: t }));
+    const btn = el('button', { type: 'button',
+      onclick: () => { map.setView([p.lat, p.lng], Math.max(map.getZoom(), 14)); marker.openPopup(); } },
+      el('strong', { text: p.title }),
+      el('span', { class: 'meta', text: `${fmtDate(p.starts_at)} · ${p.place_name}` }),
+      el('div', {}, ...chips),
+    );
+    list.append(el('li', {}, btn));
+  }
+}
+
+async function deletePlan(p) {
+  if (!confirm('Delete this plan?')) return;
+  const { error } = await sb.from('plans').delete().eq('id', p.id);
+  if (error) return toast(friendlyError(error));
+  map.closePopup();
+  toast('Plan deleted.');
+  loadPlans();
+}
+
+async function reportPlan(p) {
+  if (!state.session) return toast('Sign in to report.');
+  const reason = prompt('What is wrong with this plan? (optional)');
+  if (reason === null) return;
+  const { error } = await sb.from('reports').insert({ plan_id: p.id, reason: reason.slice(0, 200) });
+  if (error?.code === '23505') return toast('You already reported this plan.');
+  if (error) return toast(friendlyError(error));
+  toast('Thanks, your report was recorded.');
+}
+
+async function searchPlace() {
+  const q = $('#p-search').value.trim();
+  if (q.length < 3) return toast('Type at least 3 characters.');
+  const btn = $('#p-search-btn');
+  btn.disabled = true;
+  try {
+    const url = `https://nominatim.openstreetmap.org/search?format=jsonv2&limit=5&q=${encodeURIComponent(q)}`;
+    const res = await fetch(url, { headers: { Accept: 'application/json' } });
+    if (!res.ok) throw new Error('Place search is unavailable right now.');
+    const items = await res.json();
+    const ul = $('#p-results');
+    ul.replaceChildren();
+    if (!items.length) ul.append(el('li', { class: 'hint', text: 'No results.' }));
+    for (const it of items) {
+      ul.append(el('li', {}, el('button', { type: 'button', text: it.display_name, onclick: () => {
+        const lat = parseFloat(it.lat), lng = parseFloat(it.lon);
+        setDraft(lat, lng);
+        map.setView([lat, lng], 16);
+        $('#p-place').value = it.name || it.display_name.split(',')[0];
+        ul.replaceChildren();
+      } })));
+    }
+  } catch (e) {
+    toast(friendlyError(e));
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+function openForm() {
+  if (!state.session) return toast('Sign in first.');
+  const start = $('#p-start');
+  const pad = (n) => String(n).padStart(2, '0');
+  const d = new Date(Date.now() + 3600e3);
+  start.min = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  $('#plan-form').hidden = false;
+  $('#plan-form').scrollIntoView({ behavior: 'smooth' });
+}
+function closeForm() {
+  $('#plan-form').hidden = true;
+  $('#plan-form').reset();
+  $('#p-results').replaceChildren();
+  clearDraft();
+}
+
+async function submitPlan(e) {
+  e.preventDefault();
+  if (state.posting) return;
+  const title = $('#p-title').value.trim();
+  const place = $('#p-place').value.trim();
+  const host = $('#p-host').value.trim();
+  const wa = $('#p-wa').value.replace(/\D/g, '').replace(/^0+/, '');
+  const startsAt = new Date($('#p-start').value);
+  const tags = [...document.querySelectorAll('#p-tags input:checked')].map((i) => i.value);
+
+  if (!state.draft) return toast('Pick a location on the map or search for one.');
+  if (title.length < 3) return toast('Title must be at least 3 characters.');
+  if (!place || !host) return toast('Place name and your name are required.');
+  if (!WA_RE.test(wa)) return toast('WhatsApp must include the country code, e.g. 919876543210.');
+  if (Number.isNaN(startsAt.getTime()) || startsAt <= new Date()) return toast('Choose a future start time.');
+  if (tags.length > MAX_TAGS) return toast(`Choose at most ${MAX_TAGS} interests.`);
+
+  state.posting = true;
+  const submit = e.submitter; if (submit) submit.disabled = true;
+  const { error } = await sb.rpc('create_plan', {
+    p_host_name: host, p_title: title, p_description: $('#p-desc').value.trim(),
+    p_place_name: place, p_lat: state.draft.lat, p_lng: state.draft.lng,
+    p_starts_at: startsAt.toISOString(), p_tags: tags, p_whatsapp: wa,
+  });
+  state.posting = false;
+  if (submit) submit.disabled = false;
+  if (error) return toast(friendlyError(error));
+  toast('Plan published.');
+  closeForm();
+  loadPlans();
+}
+
+function init() {
+  const tagSel = $('#f-tag');
+  const tagBox = $('#p-tags');
+  for (const t of TAGS) {
+    tagSel.append(el('option', { value: t, text: t }));
+    tagBox.append(el('label', {}, el('input', { type: 'checkbox', value: t }), t));
+  }
+  tagBox.addEventListener('change', () => {
+    if (tagBox.querySelectorAll('input:checked').length > MAX_TAGS) {
+      const last = document.activeElement; if (last?.checked) last.checked = false;
+      toast(`Choose at most ${MAX_TAGS} interests.`);
+    }
+  });
+
+  for (const id of ['#f-when', '#f-tag']) $(id).addEventListener('change', render);
+  $('#f-q').addEventListener('input', render);
+  $('#btn-new').addEventListener('click', openForm);
+  $('#p-cancel').addEventListener('click', closeForm);
+  $('#p-search-btn').addEventListener('click', searchPlace);
+  $('#p-search').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); searchPlace(); } });
+  $('#plan-form').addEventListener('submit', submitPlan);
+  $('#btn-locate').addEventListener('click', () => {
+    if (!navigator.geolocation) return toast('Location is not supported on this device.');
+    navigator.geolocation.getCurrentPosition(
+      (pos) => map.setView([pos.coords.latitude, pos.coords.longitude], 13),
+      () => toast('Could not get your location. Check browser permissions.'),
+      { timeout: 10000 },
+    );
+  });
+
+  renderAuth();
+  setInterval(loadPlans, 60000);
+}
+init();
+</script>
+</body>
+</html>
