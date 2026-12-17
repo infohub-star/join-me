@@ -37,6 +37,14 @@ fieldset { border: 1px solid #ddd; border-radius: 6px; margin: 8px 0; }
 .meta { font-size: 12px; color: #666; }
 .chip { display: inline-block; font-size: 11px; background: #eef3ff; color: #1b4fb3;
         border-radius: 10px; padding: 1px 8px; margin: 4px 4px 0 0; }
+#my-plans .stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 8px 0 12px; }
+#my-plans .stat { border: 1px solid #ddd; border-radius: 8px; padding: 8px; text-align: center; }
+#my-plans .stat b { display: block; font-size: 20px; }
+#my-plans .mine { border: 1px solid #ddd; border-radius: 8px; padding: 10px; margin-bottom: 8px; list-style: none; }
+#my-plans .mine.past { opacity: .65; }
+#my-plans .mine strong { display: block; }
+#my-plans .actions { display: flex; gap: 6px; margin-top: 8px; }
+#my-plans ul { padding: 0; margin: 0; }
 .popup h3 { margin: 0 0 4px; font-size: 15px; }
 .popup .actions { display: flex; gap: 6px; margin-top: 8px; }
 .popup a.btn { padding: 6px 10px; background: #25a244; color: #fff; border-radius: 6px; text-decoration: none; }
@@ -105,6 +113,15 @@ fieldset { border: 1px solid #ddd; border-radius: 6px; margin: 8px 0; }
         <button type="button" id="p-cancel">Cancel</button>
       </div>
     </form>
+
+    <section id="my-plans" hidden aria-label="My plans">
+      <div class="row">
+        <button id="mine-back" type="button">&larr; Back to map</button>
+      </div>
+      <h2 style="margin-top:12px">My plans</h2>
+      <div id="mine-stats" class="stats"></div>
+      <ul id="mine-list"></ul>
+    </section>
 
     <ul id="plan-list" class="plans" aria-label="Upcoming plans"></ul>
   </aside>
@@ -182,6 +199,8 @@ function renderAuth() {
   if (state.session) {
     box.append(
       el('span', { class: 'meta', text: state.session.user.email + ' ' }),
+      el('button', { type: 'button', text: 'My plans', onclick: openMine }),
+      ' ',
       el('button', { type: 'button', text: 'Sign out', onclick: () => sb.auth.signOut() }),
     );
   } else {
@@ -206,7 +225,7 @@ sb.auth.onAuthStateChange((_event, session) => {
   setTimeout(() => {
     state.session = session;
     renderAuth();
-    if (!session) closeForm();
+    if (!session) { closeForm(); closeMine(); }
     loadPlans();
   }, 0);
 });
@@ -300,6 +319,64 @@ async function deletePlan(p) {
   map.closePopup();
   toast('Plan deleted.');
   loadPlans();
+  if (!$('#my-plans').hidden) loadMine();
+}
+
+function openMine() {
+  if (!state.session) return toast('Sign in first.');
+  closeForm();
+  $('#filters').hidden = true;
+  $('#plan-list').hidden = true;
+  $('#my-plans').hidden = false;
+  loadMine();
+}
+function closeMine() {
+  $('#my-plans').hidden = true;
+  $('#filters').hidden = false;
+  $('#plan-list').hidden = false;
+}
+
+async function loadMine() {
+  if (!state.session) return;
+  const { data, error } = await sb.from('plans')
+    .select('id,user_id,host_name,title,description,place_name,lat,lng,starts_at,tags,plan_contacts(whatsapp)')
+    .eq('user_id', state.session.user.id).order('starts_at', { ascending: false }).limit(200);
+  if (error) return toast(friendlyError(error));
+  renderMine(data);
+}
+
+function renderMine(plans) {
+  const now = Date.now();
+  const upcoming = plans.filter((p) => new Date(p.starts_at).getTime() >= now).length;
+  const stats = $('#mine-stats');
+  stats.replaceChildren(
+    ...[['Upcoming', upcoming], ['Past', plans.length - upcoming], ['Total', plans.length]]
+      .map(([label, n]) => el('div', { class: 'stat' }, el('b', { text: String(n) }), el('span', { class: 'meta', text: label }))),
+  );
+  const list = $('#mine-list');
+  list.replaceChildren();
+  if (!plans.length) {
+    list.append(el('li', { class: 'hint', text: 'You have not posted any plans yet. Use "Back to map" then "Post a plan".' }));
+    return;
+  }
+  for (const p of plans) {
+    const past = new Date(p.starts_at).getTime() < now;
+    const c = Array.isArray(p.plan_contacts) ? p.plan_contacts[0] : p.plan_contacts;
+    const li = el('li', { class: 'mine' + (past ? ' past' : '') },
+      el('strong', { text: p.title }),
+      el('span', { class: 'meta', text: `${fmtDate(p.starts_at)} · ${p.place_name}${past ? ' · past' : ''}` }),
+      el('div', {}, ...p.tags.map((t) => el('span', { class: 'chip', text: t }))),
+    );
+    if (c?.whatsapp) li.append(el('div', { class: 'meta', text: `WhatsApp: ${c.whatsapp}` }));
+    li.append(el('div', { class: 'actions' },
+      el('button', { type: 'button', text: 'Show on map', onclick: () => {
+        map.setView([p.lat, p.lng], 15);
+        state.markers.get(p.id)?.openPopup();
+      } }),
+      el('button', { type: 'button', text: 'Delete', onclick: () => deletePlan(p) }),
+    ));
+    list.append(li);
+  }
 }
 
 async function reportPlan(p) {
@@ -406,6 +483,7 @@ function init() {
   for (const id of ['#f-when', '#f-tag']) $(id).addEventListener('change', render);
   $('#f-q').addEventListener('input', render);
   $('#btn-new').addEventListener('click', openForm);
+  $('#mine-back').addEventListener('click', closeMine);
   $('#p-cancel').addEventListener('click', closeForm);
   $('#p-search-btn').addEventListener('click', searchPlace);
   $('#p-search').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); searchPlace(); } });
